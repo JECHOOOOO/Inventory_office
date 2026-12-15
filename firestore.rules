@@ -58,6 +58,24 @@ rules_version = '2';
 //   - seedVersion: number (required, 0..1000000) - seed schema/photo version
 //   - updatedAt: string (required, 1..40 chars) - ISO 8601 timestamp string
 //
+// Collection: bugReports
+// Document ID: {reportId} (1..80 chars)
+// Fields:
+//   - id: string (required, immutable, must match {reportId}, 1..80 chars)
+//   - screen: string (required, 1..80 chars) - screen/view where issue occurred
+//   - whatWentWrong: string (required, 1..2000 chars) - observed behavior
+//   - whatShouldHappen: string (required, 1..2000 chars) - expected behavior
+//   - whatDidYouTap: string (required, 1..2000 chars) - repro steps
+//   - frequency: string (required, enum: 'every_time', 'sometimes', 'only_once')
+//   - screenshotIds: list<string> (required, max 4 items, each string 1..120 chars)
+//   - attachments: list<map> (required, max 3 items, bounded attachment metadata/dataUrl)
+//   - status: string (required, enum: 'open', 'needs_check', 'confirmed')
+//   - reportedBy: string (required, 0..80 chars) - team member display label
+//   - deviceInfo: string (required, 0..200 chars) - browser/device summary
+//   - createdAt: string (required, immutable, 1..40 chars) - ISO 8601 timestamp string
+//   - updatedAt: string (required, 1..40 chars) - ISO 8601 timestamp string
+//   - jerichoNote: string | null (optional, 0..1000 chars when string)
+//
 // ===============================================================
 
 service cloud.firestore {
@@ -107,6 +125,43 @@ service cloud.firestore {
         (list.size() < 1 || isValidPhotoId(list[0])) &&
         (list.size() < 2 || isValidPhotoId(list[1])) &&
         (list.size() < 3 || isValidPhotoId(list[2]));
+    }
+
+    function isValidScreenshotIdList(list) {
+      return list is list &&
+        list.size() <= 4 &&
+        (list.size() < 1 || isValidPhotoId(list[0])) &&
+        (list.size() < 2 || isValidPhotoId(list[1])) &&
+        (list.size() < 3 || isValidPhotoId(list[2])) &&
+        (list.size() < 4 || isValidPhotoId(list[3]));
+    }
+
+    function isValidBugAttachment(att) {
+      let allowedKeys = [
+        'id', 'name', 'fileName', 'mimeType', 'type',
+        'size', 'sizeBytes', 'dataUrl', 'url', 'createdAt'
+      ];
+
+      return att is map &&
+        att.keys().hasOnly(allowedKeys) &&
+        (!('id' in att) || isValidString(att.id, 1, 120)) &&
+        (!('name' in att) || isValidString(att.name, 1, 200)) &&
+        (!('fileName' in att) || isValidString(att.fileName, 1, 200)) &&
+        (!('mimeType' in att) || isValidString(att.mimeType, 0, 120)) &&
+        (!('type' in att) || isValidString(att.type, 0, 120)) &&
+        (!('size' in att) || isValidNumberRange(att.size, 0, 10000000)) &&
+        (!('sizeBytes' in att) || isValidNumberRange(att.sizeBytes, 0, 10000000)) &&
+        (!('dataUrl' in att) || isValidString(att.dataUrl, 1, 300000)) &&
+        (!('url' in att) || isValidString(att.url, 1, 2000)) &&
+        (!('createdAt' in att) || isValidString(att.createdAt, 1, 40));
+    }
+
+    function isValidBugAttachmentList(list) {
+      return list is list &&
+        list.size() <= 3 &&
+        (list.size() < 1 || isValidBugAttachment(list[0])) &&
+        (list.size() < 2 || isValidBugAttachment(list[1])) &&
+        (list.size() < 3 || isValidBugAttachment(list[2]));
     }
 
     function isValidPhotoDataUrl(url) {
@@ -191,6 +246,38 @@ service cloud.firestore {
         isValidString(data.updatedAt, 1, 40);
     }
 
+    function isValidBugReport(data, reportId) {
+      let requiredFields = [
+        'id', 'screen', 'whatWentWrong', 'whatShouldHappen', 'whatDidYouTap',
+        'frequency', 'screenshotIds', 'attachments', 'status',
+        'reportedBy', 'deviceInfo', 'createdAt', 'updatedAt'
+      ];
+      let allowedFields = [
+        'id', 'screen', 'whatWentWrong', 'whatShouldHappen', 'whatDidYouTap',
+        'frequency', 'screenshotIds', 'attachments', 'status',
+        'reportedBy', 'deviceInfo', 'createdAt', 'updatedAt',
+        'jerichoNote'
+      ];
+
+      return hasRequiredFields(requiredFields) &&
+        hasOnlyAllowedFields(allowedFields) &&
+        isValidString(data.id, 1, 80) &&
+        data.id == reportId &&
+        isValidString(data.screen, 1, 80) &&
+        isValidString(data.whatWentWrong, 1, 2000) &&
+        isValidString(data.whatShouldHappen, 1, 2000) &&
+        isValidString(data.whatDidYouTap, 1, 2000) &&
+        data.frequency in ['every_time', 'sometimes', 'only_once'] &&
+        isValidScreenshotIdList(data.screenshotIds) &&
+        isValidBugAttachmentList(data.attachments) &&
+        data.status in ['open', 'needs_check', 'confirmed'] &&
+        isValidString(data.reportedBy, 0, 80) &&
+        isValidString(data.deviceInfo, 0, 200) &&
+        isValidString(data.createdAt, 1, 40) &&
+        isValidString(data.updatedAt, 1, 40) &&
+        isValidOptionalNullableString(data, 'jerichoNote', 0, 1000);
+    }
+
     // ===============================================================
     // Collection Rules
     // ===============================================================
@@ -224,6 +311,14 @@ service cloud.firestore {
       allow create: if isValidMeta(request.resource.data);
       allow update: if isValidMeta(request.resource.data);
       allow delete: if false;
+    }
+
+    match /bugReports/{reportId} {
+      allow read: if true;
+      allow create: if isValidBugReport(request.resource.data, reportId);
+      allow update: if isValidBugReport(request.resource.data, reportId) &&
+        areImmutableFieldsUnchanged(['id', 'createdAt']);
+      allow delete: if true;
     }
 
     // Default deny for all other collections, documents, and subcollections

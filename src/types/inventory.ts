@@ -72,3 +72,30 @@ export interface FullBackupPayload {
   items: InventoryItem[];
   photos: BackupPhotoPayload[];
 }
+
+export type BugFrequency = 'every_time' | 'sometimes' | 'only_once';
+export type BugReportStatus = 'open' | 'needs_check' | 'confirmed';
+
+export interface BugAttachment {
+  name: string;
+  mimeType: string;
+  size: number;
+  dataUrl: string;
+}
+
+export interface BugReport {
+  id: string;
+  screen: string;
+  whatWentWrong: string;
+  whatShouldHappen: string;
+  whatDidYouTap: string;
+  frequency: BugFrequency;
+  screenshotIds: string[];
+  attachments: BugAttachment[];
+  status: BugReportStatus;
+  reportedBy: string;
+  deviceInfo: string;
+  jerichoNote?: string;
+  createdAt: string;
+  updatedAt: string;
+}

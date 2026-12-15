@@ -14,6 +14,7 @@ import { firestoreDb } from '../firebase/config';
 import type {
   AppSettings,
   BackupPhotoPayload,
+  BugReport,
   Drawer,
   FullBackupPayload,
   InventoryItem,
@@ -33,6 +34,7 @@ const COL_DRAWERS = 'drawers';
 const COL_ITEMS = 'items';
 const COL_PHOTOS = 'photos';
 const COL_META = 'meta';
+const COL_BUG_REPORTS = 'bugReports';
 const META_DOC_ID = 'inventory';
 
 const SETTINGS_STORAGE_KEY = 'drawervault-local-settings-v1';
@@ -423,4 +425,50 @@ export async function importFirestoreBackupJson(
   });
   count += 1;
   await flush();
+}
+
+function cleanBugReportForFirestore(report: BugReport): Record<string, unknown> {
+  const docData: Record<string, unknown> = {
+    id: report.id,
+    screen: report.screen,
+    whatWentWrong: report.whatWentWrong,
+    whatShouldHappen: report.whatShouldHappen,
+    whatDidYouTap: report.whatDidYouTap,
+    frequency: report.frequency,
+    screenshotIds: report.screenshotIds.slice(0, 4),
+    attachments: report.attachments.slice(0, 3),
+    status: report.status,
+    reportedBy: report.reportedBy,
+    deviceInfo: report.deviceInfo,
+    createdAt: report.createdAt,
+    updatedAt: report.updatedAt,
+  };
+  if (report.jerichoNote) {
+    docData.jerichoNote = report.jerichoNote;
+  }
+  return docData;
+}
+
+export function subscribeBugReports(
+  onData: (reports: BugReport[]) => void,
+  onError: (err: Error) => void,
+): Unsubscribe {
+  return onSnapshot(
+    collection(firestoreDb, COL_BUG_REPORTS),
+    (snapshot) => {
+      const reports = snapshot.docs
+        .map((d) => d.data() as BugReport)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      onData(reports);
+    },
+    (err) => onError(err),
+  );
+}
+
+export async function putCloudBugReport(report: BugReport): Promise<void> {
+  await setDoc(doc(firestoreDb, COL_BUG_REPORTS, report.id), cleanBugReportForFirestore(report));
+}
+
+export async function deleteCloudBugReport(reportId: string): Promise<void> {
+  await deleteDoc(doc(firestoreDb, COL_BUG_REPORTS, reportId));
 }

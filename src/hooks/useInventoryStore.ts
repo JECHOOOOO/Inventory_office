@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MAX_PHOTOS_PER_ITEM } from '../constants/legend';
 import {
   compressImageToCloudPhoto,
+  deleteCloudBugReport,
   deleteCloudDrawer,
   deleteCloudItem,
   deleteCloudPhoto,
@@ -10,17 +11,23 @@ import {
   exportFirestoreBackupJson,
   importFirestoreBackupJson,
   loadLocalSettings,
+  putCloudBugReport,
   putCloudBulk,
   putCloudDrawer,
   putCloudItem,
   putCloudPhoto,
   resetFirestoreToSeed,
   saveLocalSettings,
+  subscribeBugReports,
   subscribeDrawers,
   subscribeItems,
 } from '../db/firestoreDb';
 import type {
   AppSettings,
+  BugAttachment,
+  BugFrequency,
+  BugReport,
+  BugReportStatus,
   Drawer,
   FullBackupPayload,
   InventoryItem,
@@ -40,6 +47,7 @@ function createId(prefix: string): string {
 export function useInventoryStore() {
   const [drawers, setDrawers] = useState<Drawer[]>([]);
   const [items, setItems] = useState<InventoryItem[]>([]);
+  const [bugReports, setBugReports] = useState<BugReport[]>([]);
   const [settings, setSettings] = useState<AppSettings>(() => loadLocalSettings());
   const [loading, setLoading] = useState(true);
   const [syncError, setSyncError] = useState<string | null>(null);
@@ -109,10 +117,21 @@ export function useInventoryStore() {
       },
     );
 
+    const unsubBugs = subscribeBugReports(
+      (nextReports) => {
+        if (!active) return;
+        setBugReports(nextReports);
+      },
+      (err) => {
+        console.error('Bug reports subscription error:', err);
+      },
+    );
+
     return () => {
       active = false;
       unsubDrawers();
       unsubItems();
+      unsubBugs();
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
       }
@@ -608,11 +627,95 @@ export function useInventoryStore() {
     showToast('Reset cloud inventory to initial 3 drawers (27 items)');
   }, [showToast]);
 
+  const createBugReport = useCallback(
+    async (input: {
+      screen: string;
+      whatWentWrong: string;
+      whatShouldHappen: string;
+      whatDidYouTap: string;
+      frequency: BugFrequency;
+      screenshotFiles: File[];
+      attachments: BugAttachment[];
+      deviceInfo: string;
+    }) => {
+      const now = new Date().toISOString();
+      const screenshotIds: string[] = [];
+
+      for (const file of input.screenshotFiles.slice(0, 4)) {
+        const photoId = createId('bug-photo');
+        const photoDoc = await compressImageToCloudPhoto(photoId, file);
+        await putCloudPhoto(photoDoc);
+        primePhotoUrlCache(photoId, photoDoc.dataUrl);
+        screenshotIds.push(photoId);
+      }
+
+      const report: BugReport = {
+        id: createId('bug'),
+        screen: input.screen.trim(),
+        whatWentWrong: input.whatWentWrong.trim(),
+        whatShouldHappen: input.whatShouldHappen.trim(),
+        whatDidYouTap: input.whatDidYouTap.trim(),
+        frequency: input.frequency,
+        screenshotIds,
+        attachments: input.attachments.slice(0, 3),
+        status: 'open',
+        reportedBy: actorName,
+        deviceInfo: input.deviceInfo,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      await putCloudBugReport(report);
+      showToast('Bug report sent to Jericho!');
+      return report;
+    },
+    [actorName, showToast],
+  );
+
+  const updateBugReportStatus = useCallback(
+    async (reportId: string, status: BugReportStatus, jerichoNote?: string) => {
+      const target = bugReports.find((r) => r.id === reportId);
+      if (!target) return;
+
+      const updated: BugReport = {
+        ...target,
+        status,
+        jerichoNote: jerichoNote !== undefined ? jerichoNote.trim() : target.jerichoNote,
+        updatedAt: new Date().toISOString(),
+      };
+      await putCloudBugReport(updated);
+      showToast(
+        status === 'needs_check'
+          ? 'Marked as fixed — waiting for confirmation'
+          : status === 'confirmed'
+            ? 'Confirmed fixed!'
+            : 'Reopened bug report',
+      );
+    },
+    [bugReports, showToast],
+  );
+
+  const deleteBugReport = useCallback(
+    async (reportId: string) => {
+      const target = bugReports.find((r) => r.id === reportId);
+      if (!target) return;
+
+      await deleteCloudBugReport(reportId);
+      await deleteCloudPhotos(target.screenshotIds);
+      for (const pid of target.screenshotIds) {
+        invalidatePhotoUrl(pid);
+      }
+      showToast('Bug report deleted');
+    },
+    [bugReports, showToast],
+  );
+
   return {
     drawers,
     items,
     activeItems,
     archivedItems,
+    bugReports,
     settings,
     loading,
     syncError,
@@ -637,5 +740,8 @@ export function useInventoryStore() {
     exportBackup,
     importBackup,
     resetSeed,
+    createBugReport,
+    updateBugReportStatus,
+    deleteBugReport,
   };
 }

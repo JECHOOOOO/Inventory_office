@@ -2,6 +2,7 @@ import {
   Archive,
   ArrowLeft,
   Box,
+  Bug,
   Camera,
   ClipboardCopy,
   ClipboardPaste,
@@ -26,6 +27,7 @@ import { ItemFormDialog } from './components/ItemFormDialog';
 import { MoveItemDialog } from './components/MoveItemDialog';
 import { PhotoLightboxDialog } from './components/PhotoLightboxDialog';
 import { PhotoThumbnail } from './components/PhotoThumbnail';
+import { ReportBugView } from './components/ReportBugView';
 import { SettingsDialog } from './components/SettingsDialog';
 import { STATUS_META, STATUS_ORDER } from './constants/legend';
 import { useInventoryStore } from './hooks/useInventoryStore';
@@ -33,7 +35,7 @@ import { usePhotoUrl } from './hooks/usePhotoUrl';
 import type { Drawer, InventoryItem, ItemStatus } from './types/inventory';
 import { formatLegendText } from './utils/parser';
 
-type ActiveView = 'home' | 'drawer' | 'archived';
+type ActiveView = 'home' | 'drawer' | 'archived' | 'bugs';
 
 function DrawerCard({
   drawer,
@@ -367,6 +369,32 @@ export default function App() {
 
             <button
               type="button"
+              onClick={() => setView(view === 'bugs' ? 'home' : 'bugs')}
+              title="Report a Bug"
+              aria-pressed={view === 'bugs'}
+              className={`inline-flex min-h-11 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition ${
+                view === 'bugs'
+                  ? 'border-teal-600 bg-teal-600 text-white'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              <Bug className="h-4 w-4" aria-hidden="true" />
+              <span className="hidden sm:inline">Report Bug</span>
+              {store.bugReports.filter((r) => r.status !== 'confirmed').length > 0 && (
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
+                    view === 'bugs'
+                      ? 'bg-white/20 text-white'
+                      : 'bg-amber-100 text-amber-800'
+                  }`}
+                >
+                  {store.bugReports.filter((r) => r.status !== 'confirmed').length}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
               onClick={() => setView(view === 'archived' ? 'home' : 'archived')}
               title="Archived Items"
               aria-pressed={view === 'archived'}
@@ -406,6 +434,15 @@ export default function App() {
           <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
             Loading offline inventory...
           </div>
+        ) : view === 'bugs' ? (
+          <ReportBugView
+            reports={store.bugReports}
+            actorName={store.settings.updatedBy.trim() || 'Team Member'}
+            onBack={() => setView(selectedDrawer ? 'drawer' : 'home')}
+            onSubmitReport={store.createBugReport}
+            onUpdateStatus={store.updateBugReportStatus}
+            onDeleteReport={store.deleteBugReport}
+          />
         ) : view === 'archived' ? (
           <ArchivedView
             items={store.archivedItems}
