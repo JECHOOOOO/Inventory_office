@@ -1,0 +1,15 @@
+# Dependencies & build output
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Local env & OS files
+.env
+.env.*
+*.local
+.DS_Store
+Thumbs.db
+
+# Raw source photos (clean mapped copies live in public/item-images/)
+images/
+knitting.jpeg

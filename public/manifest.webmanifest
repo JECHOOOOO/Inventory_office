@@ -1,0 +1,17 @@
+{
+  "name": "DrawerVault — Offline Drawer Inventory",
+  "short_name": "DrawerVault",
+  "description": "Offline-first mobile drawer inventory management with camera photo capture and Ashai audit legend.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#0f172a",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
