@@ -24,6 +24,12 @@ dialog:modal {
   overscroll-behavior: contain;
 }
 
+dialog.modal-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
 dialog::backdrop {
   overflow: hidden;
   overscroll-behavior: contain;

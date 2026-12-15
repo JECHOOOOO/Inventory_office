@@ -94,27 +94,25 @@ export function ModalDialog({
       aria-labelledby={titleId}
       onClose={handleClose}
       {...closedByProps}
-      className={`modal-dialog m-auto w-[calc(100%-1.5rem)] ${SIZE_CLASSES[size]} max-h-[90dvh] rounded-2xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl`}
+      className={`modal-dialog m-auto w-[calc(100%-1.5rem)] ${SIZE_CLASSES[size]} max-h-[88dvh] rounded-2xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl`}
     >
-      <div className="flex max-h-[90dvh] flex-col">
-        <header className="flex items-start justify-between gap-3 border-b border-slate-200 px-5 py-4">
-          <div className="min-w-0">
-            <h1 id={titleId} className="text-lg font-semibold leading-snug text-slate-900">
-              {title}
-            </h1>
-            {subtitle && <p className="mt-0.5 text-sm text-slate-500">{subtitle}</p>}
-          </div>
-          <button
-            type="button"
-            onClick={() => dialogRef.current?.close()}
-            aria-label="Close dialog"
-            className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-xl text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600"
-          >
-            <X className="h-5 w-5" aria-hidden="true" />
-          </button>
-        </header>
-        <div className="overflow-y-auto px-5 py-4">{children}</div>
-      </div>
+      <header className="flex shrink-0 items-start justify-between gap-3 border-b border-slate-200 px-5 py-4">
+        <div className="min-w-0">
+          <h1 id={titleId} className="text-lg font-semibold leading-snug text-slate-900">
+            {title}
+          </h1>
+          {subtitle && <p className="mt-0.5 text-sm text-slate-500">{subtitle}</p>}
+        </div>
+        <button
+          type="button"
+          onClick={() => dialogRef.current?.close()}
+          aria-label="Close dialog"
+          className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-xl text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600"
+        >
+          <X className="h-5 w-5" aria-hidden="true" />
+        </button>
+      </header>
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">{children}</div>
     </dialog>
   );
 }

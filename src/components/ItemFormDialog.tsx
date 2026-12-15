@@ -349,7 +349,7 @@ export function ItemFormDialog({
             <span className="text-sm font-medium text-slate-700">
               Photos ({currentPhotoCount}/{MAX_PHOTOS_PER_ITEM})
             </span>
-            <span className="text-xs text-slate-500">Auto-compressed for offline storage</span>
+            <span className="text-xs text-slate-500">Auto-compressed &amp; synced online</span>
           </div>
 
           {(editingItem ? editingItem.photoIds.length > 0 : pendingFiles.length > 0) && (

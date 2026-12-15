@@ -37,7 +37,7 @@ export function CameraCaptureButtons({
   const paddingClass = compact ? 'px-3 py-2 text-sm min-h-11' : 'px-4 py-2.5 text-sm min-h-11';
 
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="relative flex flex-wrap items-center gap-2">
       <input
         id={cameraInputId}
         type="file"
