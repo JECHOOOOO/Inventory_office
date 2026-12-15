@@ -329,7 +329,7 @@ export default function App() {
                 DrawerVault
               </span>
               <span className="block text-[11px] font-medium text-slate-500">
-                Offline Drawer Inventory
+                Live Cloud Sync · Drawer Inventory
               </span>
             </div>
           </button>
@@ -394,6 +394,14 @@ export default function App() {
       </header>
 
       <main className="mx-auto max-w-5xl space-y-5 px-4 pt-5">
+        {store.syncError && (
+          <div
+            role="alert"
+            className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+          >
+            <strong>Cloud Sync Notice:</strong> {store.syncError}
+          </div>
+        )}
         {store.loading ? (
           <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
             Loading offline inventory...

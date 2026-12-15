@@ -1,21 +1,18 @@
 import { useEffect, useState } from 'react';
-import { getPhoto } from '../db/inventoryDb';
+import { getCloudPhoto } from '../db/firestoreDb';
 
 const urlCache = new Map<string, string>();
 const inFlight = new Map<string, Promise<string | null>>();
 
+export function primePhotoUrlCache(photoId: string, dataUrl: string): void {
+  urlCache.set(photoId, dataUrl);
+}
+
 export function invalidatePhotoUrl(photoId: string): void {
-  const existing = urlCache.get(photoId);
-  if (existing) {
-    URL.revokeObjectURL(existing);
-    urlCache.delete(photoId);
-  }
+  urlCache.delete(photoId);
 }
 
 export function clearPhotoUrlCache(): void {
-  for (const url of urlCache.values()) {
-    URL.revokeObjectURL(url);
-  }
   urlCache.clear();
   inFlight.clear();
 }
@@ -27,13 +24,13 @@ async function resolvePhotoUrl(photoId: string): Promise<string | null> {
   const pending = inFlight.get(photoId);
   if (pending) return pending;
 
-  const promise = getPhoto(photoId)
+  const promise = getCloudPhoto(photoId)
     .then((record) => {
-      if (!record?.blob) return null;
-      const objectUrl = URL.createObjectURL(record.blob);
-      urlCache.set(photoId, objectUrl);
-      return objectUrl;
+      if (!record?.dataUrl) return null;
+      urlCache.set(photoId, record.dataUrl);
+      return record.dataUrl;
     })
+    .catch(() => null)
     .finally(() => {
       inFlight.delete(photoId);
     });

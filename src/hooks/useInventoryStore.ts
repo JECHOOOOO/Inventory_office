@@ -1,20 +1,24 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MAX_PHOTOS_PER_ITEM } from '../constants/legend';
 import {
-  deleteDrawerRecord,
-  deleteItemRecord,
-  deletePhoto,
-  deletePhotos,
-  exportFullBackupJson,
-  importFullBackupJson,
-  loadInitialState,
-  putDrawer,
-  putItem,
-  putItemsBulk,
-  putPhoto,
-  putSettings,
-  resetToSeed,
-} from '../db/inventoryDb';
+  compressImageToCloudPhoto,
+  deleteCloudDrawer,
+  deleteCloudItem,
+  deleteCloudPhoto,
+  deleteCloudPhotos,
+  ensureFirestoreSeeded,
+  exportFirestoreBackupJson,
+  importFirestoreBackupJson,
+  loadLocalSettings,
+  putCloudBulk,
+  putCloudDrawer,
+  putCloudItem,
+  putCloudPhoto,
+  resetFirestoreToSeed,
+  saveLocalSettings,
+  subscribeDrawers,
+  subscribeItems,
+} from '../db/firestoreDb';
 import type {
   AppSettings,
   Drawer,
@@ -22,11 +26,9 @@ import type {
   InventoryItem,
   ItemStatus,
   ParsedDrawerBlock,
-  PhotoRecord,
 } from '../types/inventory';
 import { normalizeDrawerCode, parseDrawerCode } from '../utils/drawerCode';
-import { compressImageFile } from '../utils/imageCompression';
-import { clearPhotoUrlCache, invalidatePhotoUrl } from './usePhotoUrl';
+import { clearPhotoUrlCache, invalidatePhotoUrl, primePhotoUrlCache } from './usePhotoUrl';
 
 function createId(prefix: string): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -38,12 +40,9 @@ function createId(prefix: string): string {
 export function useInventoryStore() {
   const [drawers, setDrawers] = useState<Drawer[]>([]);
   const [items, setItems] = useState<InventoryItem[]>([]);
-  const [settings, setSettings] = useState<AppSettings>({
-    id: 'singleton',
-    updatedBy: '',
-    seeded: false,
-  });
+  const [settings, setSettings] = useState<AppSettings>(() => loadLocalSettings());
   const [loading, setLoading] = useState(true);
+  const [syncError, setSyncError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
@@ -60,28 +59,65 @@ export function useInventoryStore() {
 
   useEffect(() => {
     let active = true;
-    loadInitialState()
-      .then((state) => {
+    let drawersReady = false;
+    let itemsReady = false;
+
+    const markReady = () => {
+      if (active && drawersReady && itemsReady) {
+        setLoading(false);
+      }
+    };
+
+    ensureFirestoreSeeded().catch((error) => {
+      console.error('Firestore seed check failed:', error);
+      if (active) {
+        setSyncError('Could not connect to Cloud Firestore. Working with local cache.');
+      }
+    });
+
+    const unsubDrawers = subscribeDrawers(
+      (nextDrawers) => {
         if (!active) return;
-        setDrawers(state.drawers);
-        setItems(state.items);
-        setSettings(state.settings);
-      })
-      .catch((error) => {
-        console.error('Failed to load inventory DB:', error);
-        if (active) showToast('Failed to load local database.');
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+        setDrawers(nextDrawers);
+        setSyncError(null);
+        drawersReady = true;
+        markReady();
+      },
+      (err) => {
+        console.error('Drawer subscription error:', err);
+        if (active) {
+          setSyncError(err.message);
+          setLoading(false);
+        }
+      },
+    );
+
+    const unsubItems = subscribeItems(
+      (nextItems) => {
+        if (!active) return;
+        setItems(nextItems);
+        setSyncError(null);
+        itemsReady = true;
+        markReady();
+      },
+      (err) => {
+        console.error('Item subscription error:', err);
+        if (active) {
+          setSyncError(err.message);
+          setLoading(false);
+        }
+      },
+    );
 
     return () => {
       active = false;
+      unsubDrawers();
+      unsubItems();
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
       }
     };
-  }, [showToast]);
+  }, []);
 
   const activeItems = useMemo(() => items.filter((i) => !i.archived), [items]);
   const archivedItems = useMemo(
@@ -92,7 +128,7 @@ export function useInventoryStore() {
     [items],
   );
 
-  const actorName = settings.updatedBy.trim() || 'Local User';
+  const actorName = settings.updatedBy.trim() || 'Team Member';
 
   const createDrawer = useCallback(
     async (input: { code: string; area?: string; level?: string; notes?: string; coverFile?: File | null }) => {
@@ -108,14 +144,11 @@ export function useInventoryStore() {
       let coverPhotoId: string | undefined;
 
       if (input.coverFile) {
-        const compressed = await compressImageFile(input.coverFile);
-        const photo: PhotoRecord = {
-          id: createId('photo'),
-          ...compressed,
-          createdAt: now,
-        };
-        await putPhoto(photo);
-        coverPhotoId = photo.id;
+        const photoId = createId('photo');
+        const photoDoc = await compressImageToCloudPhoto(photoId, input.coverFile);
+        await putCloudPhoto(photoDoc);
+        primePhotoUrlCache(photoId, photoDoc.dataUrl);
+        coverPhotoId = photoId;
       }
 
       const drawer: Drawer = {
@@ -129,9 +162,8 @@ export function useInventoryStore() {
         updatedAt: now,
       };
 
-      await putDrawer(drawer);
-      setDrawers((prev) => [...prev, drawer].sort((a, b) => a.code.localeCompare(b.code)));
-      showToast(`Added drawer ${drawer.code}`);
+      await putCloudDrawer(drawer);
+      showToast(`Added drawer ${drawer.code} (synced online)`);
       return drawer;
     },
     [drawers, showToast],
@@ -164,10 +196,7 @@ export function useInventoryStore() {
         updatedAt: new Date().toISOString(),
       };
 
-      await putDrawer(updated);
-      setDrawers((prev) =>
-        prev.map((d) => (d.id === drawerId ? updated : d)).sort((a, b) => a.code.localeCompare(b.code)),
-      );
+      await putCloudDrawer(updated);
       showToast(`Updated drawer ${updated.code}`);
     },
     [drawers, showToast],
@@ -182,14 +211,11 @@ export function useInventoryStore() {
       let nextCoverPhotoId: string | undefined;
 
       if (file) {
-        const compressed = await compressImageFile(file);
-        const photo: PhotoRecord = {
-          id: createId('photo'),
-          ...compressed,
-          createdAt: new Date().toISOString(),
-        };
-        await putPhoto(photo);
-        nextCoverPhotoId = photo.id;
+        const photoId = createId('photo');
+        const photoDoc = await compressImageToCloudPhoto(photoId, file);
+        await putCloudPhoto(photoDoc);
+        primePhotoUrlCache(photoId, photoDoc.dataUrl);
+        nextCoverPhotoId = photoId;
       }
 
       const updated: Drawer = {
@@ -197,14 +223,13 @@ export function useInventoryStore() {
         coverPhotoId: nextCoverPhotoId,
         updatedAt: new Date().toISOString(),
       };
-      await putDrawer(updated);
+      await putCloudDrawer(updated);
 
       if (oldPhotoId) {
-        await deletePhoto(oldPhotoId);
+        await deleteCloudPhoto(oldPhotoId);
         invalidatePhotoUrl(oldPhotoId);
       }
 
-      setDrawers((prev) => prev.map((d) => (d.id === drawerId ? updated : d)));
       showToast(file ? `Saved cover photo for ${target.code}` : `Removed cover photo for ${target.code}`);
     },
     [drawers, showToast],
@@ -220,17 +245,15 @@ export function useInventoryStore() {
       if (target.coverPhotoId) photoIdsToDelete.push(target.coverPhotoId);
       for (const item of drawerItems) {
         photoIdsToDelete.push(...item.photoIds);
-        await deleteItemRecord(item.id);
+        await deleteCloudItem(item.id);
       }
 
-      await deleteDrawerRecord(drawerId);
-      await deletePhotos(photoIdsToDelete);
+      await deleteCloudDrawer(drawerId);
+      await deleteCloudPhotos(photoIdsToDelete);
       for (const id of photoIdsToDelete) {
         invalidatePhotoUrl(id);
       }
 
-      setDrawers((prev) => prev.filter((d) => d.id !== drawerId));
-      setItems((prev) => prev.filter((i) => i.drawerId !== drawerId));
       showToast(`Deleted drawer ${target.code}`);
     },
     [drawers, items, showToast],
@@ -251,14 +274,11 @@ export function useInventoryStore() {
 
       if (input.photoFiles && input.photoFiles.length > 0) {
         for (const file of input.photoFiles.slice(0, MAX_PHOTOS_PER_ITEM)) {
-          const compressed = await compressImageFile(file);
-          const photo: PhotoRecord = {
-            id: createId('photo'),
-            ...compressed,
-            createdAt: now,
-          };
-          await putPhoto(photo);
-          photoIds.push(photo.id);
+          const photoId = createId('photo');
+          const photoDoc = await compressImageToCloudPhoto(photoId, file);
+          await putCloudPhoto(photoDoc);
+          primePhotoUrlCache(photoId, photoDoc.dataUrl);
+          photoIds.push(photoId);
         }
       }
 
@@ -277,9 +297,8 @@ export function useInventoryStore() {
         updatedAt: now,
       };
 
-      await putItem(item);
-      setItems((prev) => [item, ...prev]);
-      showToast(`Added "${item.name}"`);
+      await putCloudItem(item);
+      showToast(`Added "${item.name}" (synced online)`);
       return item;
     },
     [actorName, showToast],
@@ -312,14 +331,12 @@ export function useInventoryStore() {
         updatedAt: new Date().toISOString(),
       };
 
-      await putItem(updated);
-      setItems((prev) => prev.map((i) => (i.id === itemId ? updated : i)));
+      await putCloudItem(updated);
       showToast(`Saved "${updated.name}"`);
     },
     [items, actorName, showToast],
   );
 
-  // Manual status only: adjusting quantity NEVER auto-changes item.status
   const adjustQuantity = useCallback(
     async (itemId: string, delta: number) => {
       const target = items.find((i) => i.id === itemId);
@@ -334,8 +351,7 @@ export function useInventoryStore() {
         updatedAt: new Date().toISOString(),
       };
 
-      await putItem(updated);
-      setItems((prev) => prev.map((i) => (i.id === itemId ? updated : i)));
+      await putCloudItem(updated);
     },
     [items, actorName],
   );
@@ -352,8 +368,7 @@ export function useInventoryStore() {
         updatedAt: new Date().toISOString(),
       };
 
-      await putItem(updated);
-      setItems((prev) => prev.map((i) => (i.id === itemId ? updated : i)));
+      await putCloudItem(updated);
     },
     [items, actorName],
   );
@@ -368,23 +383,19 @@ export function useInventoryStore() {
       }
 
       const now = new Date().toISOString();
-      const compressed = await compressImageFile(file);
-      const photo: PhotoRecord = {
-        id: createId('photo'),
-        ...compressed,
-        createdAt: now,
-      };
-      await putPhoto(photo);
+      const photoId = createId('photo');
+      const photoDoc = await compressImageToCloudPhoto(photoId, file);
+      await putCloudPhoto(photoDoc);
+      primePhotoUrlCache(photoId, photoDoc.dataUrl);
 
       const updated: InventoryItem = {
         ...target,
-        photoIds: [...target.photoIds, photo.id],
+        photoIds: [...target.photoIds, photoId],
         updatedBy: actorName,
         updatedAt: now,
       };
-      await putItem(updated);
-      setItems((prev) => prev.map((i) => (i.id === itemId ? updated : i)));
-      showToast(`Photo saved for "${target.name}"`);
+      await putCloudItem(updated);
+      showToast(`Photo uploaded & synced for "${target.name}"`);
     },
     [items, actorName, showToast],
   );
@@ -401,10 +412,9 @@ export function useInventoryStore() {
         updatedAt: new Date().toISOString(),
       };
 
-      await putItem(updated);
-      await deletePhoto(photoId);
+      await putCloudItem(updated);
+      await deleteCloudPhoto(photoId);
       invalidatePhotoUrl(photoId);
-      setItems((prev) => prev.map((i) => (i.id === itemId ? updated : i)));
       showToast('Photo removed');
     },
     [items, actorName, showToast],
@@ -424,8 +434,7 @@ export function useInventoryStore() {
         updatedBy: actorName,
         updatedAt: new Date().toISOString(),
       };
-      await putItem(updated);
-      setItems((prev) => prev.map((i) => (i.id === itemId ? updated : i)));
+      await putCloudItem(updated);
       showToast(`Moved "${target.name}" to ${dest.code}`);
     },
     [items, drawers, actorName, showToast],
@@ -444,8 +453,7 @@ export function useInventoryStore() {
         updatedBy: actorName,
         updatedAt: now,
       };
-      await putItem(updated);
-      setItems((prev) => prev.map((i) => (i.id === itemId ? updated : i)));
+      await putCloudItem(updated);
       showToast(`Archived "${target.name}"`);
     },
     [items, actorName, showToast],
@@ -471,8 +479,7 @@ export function useInventoryStore() {
         updatedBy: actorName,
         updatedAt: new Date().toISOString(),
       };
-      await putItem(updated);
-      setItems((prev) => prev.map((i) => (i.id === itemId ? updated : i)));
+      await putCloudItem(updated);
       showToast(`Restored "${target.name}"`);
     },
     [items, drawers, actorName, showToast],
@@ -483,13 +490,12 @@ export function useInventoryStore() {
       const target = items.find((i) => i.id === itemId);
       if (!target) return;
 
-      await deleteItemRecord(itemId);
-      await deletePhotos(target.photoIds);
+      await deleteCloudItem(itemId);
+      await deleteCloudPhotos(target.photoIds);
       for (const id of target.photoIds) {
         invalidatePhotoUrl(id);
       }
 
-      setItems((prev) => prev.filter((i) => i.id !== itemId));
       showToast(`Deleted "${target.name}" permanently`);
     },
     [items, showToast],
@@ -553,14 +559,7 @@ export function useInventoryStore() {
         }
       }
 
-      await putItemsBulk(newDrawers, newItems);
-
-      if (newDrawers.length > 0) {
-        setDrawers((prev) => [...prev, ...newDrawers].sort((a, b) => a.code.localeCompare(b.code)));
-      }
-      if (newItems.length > 0) {
-        setItems((prev) => [...newItems, ...prev]);
-      }
+      await putCloudBulk(newDrawers, newItems);
 
       const parts = [`Imported ${newItems.length} item${newItems.length === 1 ? '' : 's'}`];
       if (newDrawers.length > 0) {
@@ -583,36 +582,30 @@ export function useInventoryStore() {
         updatedBy: updatedBy.trim(),
         seeded: true,
       };
-      await putSettings(next);
+      saveLocalSettings(next);
       setSettings(next);
-      showToast('Settings saved');
+      showToast('Name saved');
     },
     [settings, showToast],
   );
 
   const exportBackup = useCallback(async () => {
-    return exportFullBackupJson();
+    return exportFirestoreBackupJson();
   }, []);
 
   const importBackup = useCallback(
     async (payload: FullBackupPayload, mode: 'replace' | 'merge') => {
       clearPhotoUrlCache();
-      const state = await importFullBackupJson(payload, mode);
-      setDrawers(state.drawers);
-      setItems(state.items);
-      setSettings(state.settings);
-      showToast(mode === 'replace' ? 'Backup restored (replaced all data)' : 'Backup merged into inventory');
+      await importFirestoreBackupJson(payload, mode);
+      showToast(mode === 'replace' ? 'Backup restored to cloud (replaced all data)' : 'Backup merged to cloud');
     },
     [showToast],
   );
 
   const resetSeed = useCallback(async () => {
     clearPhotoUrlCache();
-    const state = await resetToSeed();
-    setDrawers(state.drawers);
-    setItems(state.items);
-    setSettings(state.settings);
-    showToast('Reset to initial 3 drawers (27 items)');
+    await resetFirestoreToSeed();
+    showToast('Reset cloud inventory to initial 3 drawers (27 items)');
   }, [showToast]);
 
   return {
@@ -622,6 +615,7 @@ export function useInventoryStore() {
     archivedItems,
     settings,
     loading,
+    syncError,
     toast,
     showToast,
     createDrawer,

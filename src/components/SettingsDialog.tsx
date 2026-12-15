@@ -1,6 +1,6 @@
 import { RotateCcw } from 'lucide-react';
 import { useEffect, useId, useState, type FormEvent } from 'react';
-import { getPhotoStats } from '../db/inventoryDb';
+import { getCloudPhotoStats } from '../db/firestoreDb';
 import type { AppSettings } from '../types/inventory';
 import { ModalDialog } from './ModalDialog';
 
@@ -37,7 +37,7 @@ export function SettingsDialog({
     if (!open) return;
     setUpdatedBy(settings.updatedBy);
     setConfirmReset(false);
-    getPhotoStats().then(setPhotoStats).catch(() => {});
+    getCloudPhotoStats().then(setPhotoStats).catch(() => {});
   }, [open, settings.updatedBy]);
 
   const handleSubmit = async (e: FormEvent) => {
@@ -80,7 +80,7 @@ export function SettingsDialog({
         </form>
 
         <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm">
-          <div className="font-semibold text-slate-800">Offline IndexedDB Photos</div>
+          <div className="font-semibold text-slate-800">Cloud Synced Photos (Firestore)</div>
           <p className="mt-1 text-slate-600">
             {photoStats.count} stored photo{photoStats.count === 1 ? '' : 's'} ·{' '}
             <span className="font-mono font-medium">{formatBytes(photoStats.totalBytes)}</span>

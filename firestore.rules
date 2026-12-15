@@ -1,0 +1,234 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — DrawerVault Office Inventory
+// ===============================================================
+//
+// Access Model:
+//   Open-link small office team inventory app (no login wall / unauthenticated
+//   clients can read and write inventory collections directly from the web app,
+//   as explicitly requested). No PII or user accounts are stored in Firestore.
+//   Because access is open-link, every write enforces strict schema, type,
+//   enum, ID-matching, and size validation, and all unknown paths are denied.
+//
+// Collection: drawers
+// Document ID: {drawerId} (1..80 chars)
+// Fields:
+//   - id: string (required, immutable, must match {drawerId}, 1..80 chars)
+//   - code: string (required, 1..40 chars) - drawer label/code
+//   - area: string (required, 0..40 chars) - office area/zone
+//   - level: string (required, 0..40 chars) - shelf/drawer level
+//   - notes: string (required, 0..500 chars) - optional descriptive notes
+//   - coverPhotoId: string | null (optional, 0..120 chars when string)
+//   - createdAt: string (required, 1..40 chars) - ISO 8601 timestamp string
+//   - updatedAt: string (required, 1..40 chars) - ISO 8601 timestamp string
+//
+// Collection: items
+// Document ID: {itemId} (1..80 chars)
+// Fields:
+//   - id: string (required, immutable, must match {itemId}, 1..80 chars)
+//   - drawerId: string (required, 1..80 chars) - parent drawer reference
+//   - name: string (required, 1..200 chars) - item display name
+//   - quantity: number (required, 0..1000000) - stock count
+//   - unit: string (required, 1..30 chars) - unit of measure
+//   - status: string (required, enum: '=', '+', '-', '*') - stock status marker
+//   - notes: string (required, 0..1000 chars) - item notes
+//   - photoIds: list<string> (required, max 3 items, each string 1..120 chars)
+//   - archived: bool (required) - archive flag
+//   - archivedAt: string | null (optional, 0..40 chars when string)
+//   - updatedBy: string (required, 0..80 chars) - team member display label
+//   - createdAt: string (required, 1..40 chars) - ISO 8601 timestamp string
+//   - updatedAt: string (required, 1..40 chars) - ISO 8601 timestamp string
+//
+// Collection: photos
+// Document ID: {photoId} (1..120 chars)
+// Fields:
+//   - id: string (required, immutable, must match {photoId}, 1..120 chars)
+//   - dataUrl: string (required, 1..950000 chars, starts with '/item-images/'
+//       or 'data:image/')
+//   - mimeType: string (required, 1..60 chars) - image MIME type
+//   - width: number (required, 0..4096) - pixel width
+//   - height: number (required, 0..4096) - pixel height
+//   - createdAt: string (required, 1..40 chars) - ISO 8601 timestamp string
+//
+// Collection: meta
+// Document ID: 'inventory' (singleton metadata document; all other IDs denied)
+// Fields:
+//   - seeded: bool (required) - whether initial seed data has been populated
+//   - seedVersion: number (required, 0..1000000) - seed schema/photo version
+//   - updatedAt: string (required, 1..40 chars) - ISO 8601 timestamp string
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string &&
+        val.size() >= minLen &&
+        val.size() <= maxLen;
+    }
+
+    function isValidOptionalNullableString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+        data[field] == null ||
+        isValidString(data[field], minLen, maxLen);
+    }
+
+    function isValidNumberRange(val, minVal, maxVal) {
+      return val is number &&
+        val >= minVal &&
+        val <= maxVal;
+    }
+
+    function isValidPhotoId(val) {
+      return isValidString(val, 1, 120);
+    }
+
+    function isValidPhotoIdList(list) {
+      return list is list &&
+        list.size() <= 3 &&
+        (list.size() < 1 || isValidPhotoId(list[0])) &&
+        (list.size() < 2 || isValidPhotoId(list[1])) &&
+        (list.size() < 3 || isValidPhotoId(list[2]));
+    }
+
+    function isValidPhotoDataUrl(url) {
+      return isValidString(url, 1, 950000) &&
+        (
+          (url.size() >= 13 && url[0:13] == '/item-images/') ||
+          (url.size() >= 11 && url[0:11] == 'data:image/')
+        );
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update)
+    // ===============================================================
+
+    function isValidDrawer(data, drawerId) {
+      let requiredFields = ['id', 'code', 'area', 'level', 'notes', 'createdAt', 'updatedAt'];
+      let allowedFields = ['id', 'code', 'area', 'level', 'notes', 'createdAt', 'updatedAt', 'coverPhotoId'];
+
+      return hasRequiredFields(requiredFields) &&
+        hasOnlyAllowedFields(allowedFields) &&
+        isValidString(data.id, 1, 80) &&
+        data.id == drawerId &&
+        isValidString(data.code, 1, 40) &&
+        isValidString(data.area, 0, 40) &&
+        isValidString(data.level, 0, 40) &&
+        isValidString(data.notes, 0, 500) &&
+        isValidString(data.createdAt, 1, 40) &&
+        isValidString(data.updatedAt, 1, 40) &&
+        isValidOptionalNullableString(data, 'coverPhotoId', 0, 120);
+    }
+
+    function isValidItem(data, itemId) {
+      let requiredFields = [
+        'id', 'drawerId', 'name', 'quantity', 'unit', 'status',
+        'notes', 'photoIds', 'archived', 'updatedBy', 'createdAt', 'updatedAt'
+      ];
+      let allowedFields = [
+        'id', 'drawerId', 'name', 'quantity', 'unit', 'status',
+        'notes', 'photoIds', 'archived', 'updatedBy', 'createdAt', 'updatedAt',
+        'archivedAt'
+      ];
+
+      return hasRequiredFields(requiredFields) &&
+        hasOnlyAllowedFields(allowedFields) &&
+        isValidString(data.id, 1, 80) &&
+        data.id == itemId &&
+        isValidString(data.drawerId, 1, 80) &&
+        isValidString(data.name, 1, 200) &&
+        isValidNumberRange(data.quantity, 0, 1000000) &&
+        isValidString(data.unit, 1, 30) &&
+        data.status in ['=', '+', '-', '*'] &&
+        isValidString(data.notes, 0, 1000) &&
+        isValidPhotoIdList(data.photoIds) &&
+        data.archived is bool &&
+        isValidString(data.updatedBy, 0, 80) &&
+        isValidString(data.createdAt, 1, 40) &&
+        isValidString(data.updatedAt, 1, 40) &&
+        isValidOptionalNullableString(data, 'archivedAt', 0, 40);
+    }
+
+    function isValidPhoto(data, photoId) {
+      let requiredFields = ['id', 'dataUrl', 'mimeType', 'width', 'height', 'createdAt'];
+
+      return hasRequiredFields(requiredFields) &&
+        hasOnlyAllowedFields(requiredFields) &&
+        isValidString(data.id, 1, 120) &&
+        data.id == photoId &&
+        isValidPhotoDataUrl(data.dataUrl) &&
+        isValidString(data.mimeType, 1, 60) &&
+        isValidNumberRange(data.width, 0, 4096) &&
+        isValidNumberRange(data.height, 0, 4096) &&
+        isValidString(data.createdAt, 1, 40);
+    }
+
+    function isValidMeta(data) {
+      let requiredFields = ['seeded', 'seedVersion', 'updatedAt'];
+
+      return hasRequiredFields(requiredFields) &&
+        hasOnlyAllowedFields(requiredFields) &&
+        data.seeded is bool &&
+        isValidNumberRange(data.seedVersion, 0, 1000000) &&
+        isValidString(data.updatedAt, 1, 40);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /drawers/{drawerId} {
+      allow read: if true;
+      allow create: if isValidDrawer(request.resource.data, drawerId);
+      allow update: if isValidDrawer(request.resource.data, drawerId) &&
+        areImmutableFieldsUnchanged(['id']);
+      allow delete: if true;
+    }
+
+    match /items/{itemId} {
+      allow read: if true;
+      allow create: if isValidItem(request.resource.data, itemId);
+      allow update: if isValidItem(request.resource.data, itemId) &&
+        areImmutableFieldsUnchanged(['id']);
+      allow delete: if true;
+    }
+
+    match /photos/{photoId} {
+      allow read: if true;
+      allow create: if isValidPhoto(request.resource.data, photoId);
+      allow update: if isValidPhoto(request.resource.data, photoId) &&
+        areImmutableFieldsUnchanged(['id']);
+      allow delete: if true;
+    }
+
+    match /meta/inventory {
+      allow read: if true;
+      allow create: if isValidMeta(request.resource.data);
+      allow update: if isValidMeta(request.resource.data);
+      allow delete: if false;
+    }
+
+    // Default deny for all other collections, documents, and subcollections
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
