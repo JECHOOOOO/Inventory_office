@@ -1037,6 +1037,7 @@ export default function App() {
         drawers={store.drawers}
         items={store.items}
         selectedDrawerId={selectedDrawerId}
+        defaultPreparedBy={store.settings.updatedBy.trim() || 'Jericho'}
         onExportFullBackup={store.exportBackup}
         onImportFullBackup={store.importBackup}
         onToast={store.showToast}
