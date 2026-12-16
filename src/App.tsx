@@ -360,11 +360,12 @@ export default function App() {
             <button
               type="button"
               onClick={() => setExportOpen(true)}
-              title="Export & Backup"
-              className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              title="Download Google Docs Report & Export"
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3 text-xs font-semibold text-sky-900 hover:bg-sky-100"
             >
-              <Download className="h-4 w-4" aria-hidden="true" />
-              <span className="hidden md:inline">Export / Backup</span>
+              <Download className="h-4 w-4 text-sky-700" aria-hidden="true" />
+              <span>Report</span>
+              <span className="hidden md:inline">/ Export</span>
             </button>
 
             <button
